@@ -17,7 +17,10 @@ A ready-to-use CMake project template for writing LED Cube applications with the
 7. [Writing Your Application](#writing-your-application)
    - [CubeApplication API Reference](#cubeapplication-api-reference)
    - [Dynamic Parameters (AnimationParams)](#dynamic-parameters-animationparams)
-8. [Renaming the Template](#renaming-the-template)
+8. [Joystick Input](#joystick-input)
+9. [IMU Input (MPU-6050)](#imu-input-mpu-6050)
+10. [Audio Input](#audio-input)
+11. [Renaming the Template](#renaming-the-template)
 
 ---
 
@@ -27,7 +30,7 @@ The following must be installed on your development system before you can build 
 
 | Dependency | Minimum Version | Notes |
 |---|---|---|
-| C++ Compiler | C++17 | GCC 7+, Clang 5+, or MSVC 2017+ |
+| C++ Compiler | C++17 | GCC 7+, Clang 5+, or MSVC 2017+(untested) |
 | CMake | 3.7 | Build system |
 | `libmatrixapplication` | 0.4 | From the `matrixserver` project (see below) |
 | Boost | 1.58.0 | Components: `thread`, `log` |
@@ -375,3 +378,217 @@ To rename the template for your own application, update the following places:
 3. **`src/main.cpp`** — update the `#include` and instantiation to use your new class name.
 
 4. **`CubeApplication` constructor** — update the `appName` string (third parameter). This name appears in the CubeWebapp's parameter panel.
+
+---
+
+## Joystick Input
+
+The framework ships a `Joystick` class (and a convenience `JoystickManager`) that reads standard Linux joystick devices (`/dev/input/js*`). It runs an internal background thread, so your `loop()` just reads the latest state.
+
+### CMakeLists.txt — no extra changes needed
+
+`Joystick` is part of `libmatrixapplication` and is already linked via `matrixapplication::matrixapplication`.
+
+### Header
+
+```cpp
+#include <Joystick.h>
+```
+
+### Joystick API
+
+| Method | Returns | Description |
+|---|---|---|
+| `Joystick(int n)` | — | Open `/dev/input/js<n>` (0 = first joystick) |
+| `Joystick(std::string path)` | — | Open a specific device path |
+| `isFound()` | `bool` | `true` if the device was successfully opened |
+| `getAxis(unsigned int n)` | `float` | Current axis value in **[−1.0, +1.0]** |
+| `getAxisPress(unsigned int n)` | `float` | Axis value since last `clearAllButtonPresses()` |
+| `getButton(unsigned int n)` | `bool` | Current button state (held) |
+| `getButtonPress(unsigned int n)` | `bool` | `true` once per physical press; cleared after `clearAllButtonPresses()` |
+| `clearAllButtonPresses()` | `void` | Reset all "press" flags — call this once per frame |
+
+`JoystickManager` wraps multiple `Joystick` instances and exposes the same query API across all of them:
+
+```cpp
+JoystickManager jm(4); // open js0..js3
+jm.getButtonPress(0);  // true if any joystick has button 0 pressed
+jm.clearAllButtonPresses();
+```
+
+### Example — reading a joystick in your app
+
+**`MyApp.h`**
+```cpp
+#include <CubeApplication.h>
+#include <Joystick.h>
+
+class MyApp : public CubeApplication {
+public:
+    MyApp(std::string serverUri);
+    bool loop() override;
+private:
+    Joystick joystick;  // /dev/input/js0
+};
+```
+
+**`MyApp.cpp`**
+```cpp
+MyApp::MyApp(std::string serverUri)
+    : CubeApplication(40, serverUri, "MyApp"), joystick(0) {}
+
+bool MyApp::loop() {
+    if (joystick.isFound()) {
+        float axis0 = joystick.getAxis(0);    // left stick X  (−1 to +1)
+        float axis1 = joystick.getAxis(1);    // left stick Y
+
+        if (joystick.getButtonPress(0)) {
+            // react to button A press
+        }
+        joystick.clearAllButtonPresses();    // always clear at end of frame
+    }
+
+    // ... draw ...
+    render();
+    return true;
+}
+```
+
+> **Hardware note:** Joystick devices (`/dev/input/js*`) are only available on Linux (Raspberry Pi or desktop). The `isFound()` guard ensures the app continues running gracefully when no controller is connected — you can add an AI/demo mode as a fallback (see the Snake example application).
+
+---
+
+## IMU Input (MPU-6050)
+
+The framework provides a `Mpu6050` helper class for reading data from a **GY-521 / MPU-6050** inertial measurement unit connected via I²C on the Raspberry Pi.
+
+> **Simulator tip:** IMU input also works without any hardware sensor. Open the CubeWebapp (`https://<your-machine-ip>:5173`) on a **smartphone** — the webapp reads the phone's built-in accelerometer/gyroscope via the browser's DeviceMotion API and forwards the orientation data to the matrixserver, which then becomes available through the same `MatrixApplication` IMU statics used by `Mpu6050`. This lets you test tilt-reactive apps in the simulator just by moving your phone.
+
+### CMakeLists.txt
+
+`Mpu6050` is part of `libmatrixapplication`. No extra link flags are required.
+
+### Header
+
+```cpp
+#include <Mpu6050.h>
+```
+
+### Mpu6050 API
+
+| Method | Returns | Description |
+|---|---|---|
+| `init()` | `void` | Open the I²C device and start the background refresh thread |
+| `getAcceleration()` | `Eigen::Vector3f` | Raw acceleration vector in g-units (x, y, z) |
+| `getCubeAccIntersect()` | `Eigen::Vector3i` | Maps the acceleration direction to a surface voxel on the cube (ready to pass to `setPixel3D`) |
+
+The sensor is read in a background thread — your `loop()` always gets the latest value without blocking.
+
+### Example — gravity-reactive pixel
+
+**`MyApp.h`**
+```cpp
+#include <CubeApplication.h>
+#include <Mpu6050.h>
+
+class MyApp : public CubeApplication {
+public:
+    MyApp(std::string serverUri);
+    bool loop() override;
+private:
+    Mpu6050 imu;
+};
+```
+
+**`MyApp.cpp`**
+```cpp
+MyApp::MyApp(std::string serverUri)
+    : CubeApplication(30, serverUri, "MyApp") {
+    imu.init();  // start I2C reads
+}
+
+bool MyApp::loop() {
+    fade(0.85f);  // leave a short trail
+
+    // getCubeAccIntersect() maps the gravity vector to the nearest
+    // surface pixel — the pixel follows the "down" side of the cube.
+    setPixel3D(imu.getCubeAccIntersect(), Color::green());
+
+    render();
+    return true;
+}
+```
+
+> **Hardware note:** The MPU-6050 is accessed via `/dev/i2c-*`. Make sure I²C is enabled (`raspi-config` → Interfaces → I2C) and the user running the app belongs to the `i2c` group.
+
+---
+
+## Audio Input
+
+Audio data is delivered to your app through two independent sources — both feed the exact same static API, so your application code works unchanged regardless of which source is active:
+
+| Source | How it works |
+|---|---|
+| **Browser microphone** | The CubeWebapp captures audio from the device's microphone (after the user grants permission) and forwards the processed volume and frequency data to the matrixserver over WebSocket. Works in the simulator on any device — desktop, laptop, or smartphone. |
+| **Physical microphone (hardware)** | On the Raspberry Pi, the matrixserver reads audio directly from the system's default **ALSA** input device (e.g. a USB microphone or I²S mic hat). No browser is required — the server captures audio locally and distributes it to all connected apps. |
+
+This makes it straightforward to build **audio-reactive animations** that respond in real time to music, speech, or ambient sound — both during development in the simulator and on the final LED Cube hardware.
+
+The data arrives asynchronously and is stored in two **static** members of `MatrixApplication`, protected by a mutex. No extra library or constructor changes are needed; the data is always available as long as the server is running.
+
+### Available data
+
+| Static member | Type | Description |
+|---|---|---|
+| `MatrixApplication::latestAudioVolume` | `float` | Overall volume/RMS (roughly 0.0 – 1.0) |
+| `MatrixApplication::latestAudioFrequencies` | `std::vector<float>` | Per-band normalised frequency amplitudes (FFT buckets, 0.0 – 1.0) |
+| `MatrixApplication::audioDataMutex` | `std::mutex` | Lock this before reading either field |
+
+### Example — audio-reactive spawn rate
+
+```cpp
+#include <MatrixApplication.h>  // for the static statics
+#include <mutex>
+
+bool MyApp::loop() {
+    // Safely snapshot the latest audio data
+    float volume = 0.0f;
+    std::vector<float> freqs;
+    {
+        std::lock_guard<std::mutex> lock(MatrixApplication::audioDataMutex);
+        volume = MatrixApplication::latestAudioVolume;
+        freqs  = MatrixApplication::latestAudioFrequencies;
+    }
+
+    // Use volume to drive brightness
+    float brightness = 0.2f + volume * 0.8f;
+
+    // Use low-frequency band (bass) if available
+    float bass = (!freqs.empty()) ? freqs[0] : 0.0f;
+
+    // Example: expand a sphere radius with bass
+    int radius = 10 + (int)(bass * 20.0f);
+
+    drawCircle2D(front, 32, 32, radius, Color::blue());
+    render();
+    return true;
+}
+```
+
+### Registering tunable audio parameters
+
+It is a good practice to expose audio sensitivity thresholds through `AnimationParams` so they can be tweaked from the CubeWebapp without recompiling:
+
+```cpp
+// In constructor:
+params.registerFloat("audioThreshold", "Audio Vol Threshold", 0.0f, 1.0f, 0.1f, 0.01f, "Audio");
+params.registerFloat("audioSpeedMult", "Speed Multiplier",    0.0f, 5.0f, 2.0f, 0.1f,  "Audio");
+params.registerBool ("audioColorShift", "Color Shift on Beat", true, "Audio");
+
+// In loop():
+float threshold  = params.getFloat("audioThreshold");
+float speedMult  = params.getFloat("audioSpeedMult");
+bool  colorShift = params.getBool ("audioColorShift");
+```
+
+> **Simulator (browser) note:** Audio capture in the CubeWebapp requires the browser to grant microphone permission. Open `https://localhost:5173`, click the microphone icon in the toolbar, and allow access. On physical hardware, the matrixserver reads audio from the system's default ALSA input device.
