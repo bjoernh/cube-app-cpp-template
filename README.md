@@ -360,27 +360,6 @@ The CubeWebapp will automatically generate the appropriate sliders, toggles, and
 
 ---
 
-## Renaming the Template
-
-To rename the template for your own application, update the following places:
-
-1. **`CMakeLists.txt`** — change the `project()` name and the target name in `add_executable()`:
-   ```cmake
-   project(MyAwesomeApp VERSION 1.0.0)
-   # ...
-   set(MAINSRC src/MyAwesomeApp.cpp src/MyAwesomeApp.h src/main.cpp)
-   add_executable(MyAwesomeApp ${MAINSRC})
-   target_link_libraries(MyAwesomeApp ${MAINLIBS} ${Boost_LIBRARIES})
-   ```
-
-2. **`src/`** — rename `AppTemplate.h` / `AppTemplate.cpp` and update the class name inside them.
-
-3. **`src/main.cpp`** — update the `#include` and instantiation to use your new class name.
-
-4. **`CubeApplication` constructor** — update the `appName` string (third parameter). This name appears in the CubeWebapp's parameter panel.
-
----
-
 ## Joystick Input
 
 The framework ships a `Joystick` class (and a convenience `JoystickManager`) that reads standard Linux joystick devices (`/dev/input/js*`). It runs an internal background thread, so your `loop()` just reads the latest state.
@@ -592,3 +571,26 @@ bool  colorShift = params.getBool ("audioColorShift");
 ```
 
 > **Simulator (browser) note:** Audio capture in the CubeWebapp requires the browser to grant microphone permission. Open `https://localhost:5173`, click the microphone icon in the toolbar, and allow access. On physical hardware, the matrixserver reads audio from the system's default ALSA input device.
+
+---
+
+## Renaming the Template
+
+To rename the template for your own application, update the following places:
+
+1. **`CMakeLists.txt`** — change the `project()` name and the target name in `add_executable()`:
+   ```cmake
+   project(MyAwesomeApp VERSION 1.0.0)
+   # ...
+   set(MAINSRC src/MyAwesomeApp.cpp src/MyAwesomeApp.h src/main.cpp)
+   add_executable(MyAwesomeApp ${MAINSRC})
+   target_link_libraries(MyAwesomeApp ${MAINLIBS} ${Boost_LIBRARIES})
+   ```
+
+2. **`src/`** — rename `AppTemplate.h` / `AppTemplate.cpp` and update the class name inside them.
+
+3. **`src/main.cpp`** — update the `#include` and instantiation to use your new class name.
+
+4. **`CubeApplication` constructor** — update the `appName` string (third parameter). This name appears in the CubeWebapp's parameter panel.
+
+
