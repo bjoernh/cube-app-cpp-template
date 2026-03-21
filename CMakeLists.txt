@@ -10,6 +10,15 @@ find_package(matrixapplication 0.4 REQUIRED)
 find_package(Boost 1.58.0 REQUIRED COMPONENTS thread log)
 INCLUDE_DIRECTORIES( ${Boost_INCLUDE_DIR} )
 
+# Protobuf is required by matrixapplication
+find_package(Protobuf REQUIRED)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(EIGEN3 REQUIRED eigen3)
+pkg_check_modules(IMLIB2 REQUIRED imlib2)
+include_directories(${EIGEN3_INCLUDE_DIRS} ${IMLIB2_INCLUDE_DIRS})
+link_directories(${EIGEN3_LIBRARY_DIRS} ${IMLIB2_LIBRARY_DIRS})
+
 set(MAINSRC
     src/main.cpp 
     src/AppTemplate.cpp 

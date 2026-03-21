@@ -1,7 +1,7 @@
 #include "AppTemplate.h"
 #include <iostream>
 
-AppTemplate::AppTemplate(std::string serverUri) : CubeApplication(serverUri, 0) {
+AppTemplate::AppTemplate(std::string serverUri) : CubeApplication(30, serverUri, "AppTemplate") {
     // Initialization code
     // The second parameter to CubeApplication is typical for application ID/type.
     std::cout << "AppTemplate Initialized. Connecting to: " << serverUri << std::endl;
