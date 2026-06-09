@@ -1,0 +1,24 @@
+Source: apptemplate
+Section: games
+Priority: optional
+Maintainer: Björn Hauffe <oss@64b.de>
+Build-Depends:
+ debhelper-compat (= 13),
+ cmake (>= 3.20),
+ ninja-build,
+ pkg-config,
+ libcube-dev (>= 2.0.0),
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: cube-app-apptemplate
+Section: games
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+Description: Cube 2.0 application template
+ A ready-to-build starting point for Cube 2.0 LED-cube applications, linked
+ against the C++20 libcube library. It renders a per-face label demo and shows
+ the minimal CubeApp / cube::run structure, schema.toml parameters, and Debian
+ packaging that new apps should copy.

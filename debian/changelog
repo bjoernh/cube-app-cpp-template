@@ -1,0 +1,12 @@
+apptemplate (2.0.0) unstable; urgency=medium
+
+  * Port the template to Cube 2.0 (libcube / cube::CubeApp, driven by cube::run)
+    from the Cube 1.x matrixserver framework (libmatrixapplication /
+    CubeApplication).
+  * Drop the hostname constructor argument, the start()/sleep main loop, and the
+    render() call; main() is now `return cube::run(app);`.
+  * Add manifest.toml + schema.toml; install to /usr/libexec/cube/apps and
+    /usr/share/cube/apps/apptemplate.
+  * Add Debian packaging and scripts/build-deb.sh for new apps to copy.
+
+ -- Björn Hauffe <oss@64b.de>  Sat, 06 Jun 2026 15:00:00 +0200
