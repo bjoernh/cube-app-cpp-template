@@ -1,118 +1,105 @@
 # LEDCube App Template
 
-A ready-to-use CMake project template for writing LED Cube applications with the **libmatrixapplication** framework from the [matrixserver](https://github.com/bjoernh/matrixserver) project.
+A ready-to-use CMake project template for writing LED Cube applications with
+**Cube 2.0** (`libcube`). Your app subclasses `cube::CubeApp`, fills the six
+64×64 face buffers inside `loop()`, and hands itself to `cube::run()`.
 
-> **How it works:** Your application is a C++ program that connects to a running `matrixserver` instance. The server acts as a display driver — it receives pixel data from your app and forwards it to the physical LED panels (or the software simulator). Your app only needs to implement a single `loop()` function that is called at a configurable frame rate.
+> **How it works:** In Cube 2.0 your app **owns only the pixels**. `cube::run(app)`
+> owns the loop, the backend selection, the frame timing, and the lifecycle. The
+> same binary runs in a desktop SDL window, renders over the LAN to a real cube,
+> or runs sandboxed under the `cubed` daemon on the hardware — selected at runtime
+> from environment variables, with no code change. (This is the successor to the
+> Cube 1.x `matrixserver` / `libmatrixapplication` model, where the app owned a
+> TCP connection and called `render()`.)
 
 ---
 
 ## Table of Contents
 
 1. [Prerequisites](#prerequisites)
-2. [Setting up matrixserver](#setting-up-matrixserver)
+2. [Setting up libcube](#setting-up-libcube)
 3. [Getting the Template](#getting-the-template)
 4. [Build Instructions](#build-instructions)
 5. [Running Your Application](#running-your-application)
 6. [Template Structure](#template-structure)
 7. [Writing Your Application](#writing-your-application)
-   - [CubeApplication API Reference](#cubeapplication-api-reference)
-   - [Dynamic Parameters (AnimationParams)](#dynamic-parameters-animationparams)
+   - [CubeApp API Reference](#cubeapp-api-reference)
+   - [Dynamic Parameters (schema.toml)](#dynamic-parameters-schematoml)
 8. [Joystick Input](#joystick-input)
-9. [IMU Input (MPU-6050)](#imu-input-mpu-6050)
+9. [IMU Input](#imu-input)
 10. [Audio Input](#audio-input)
-11. [Renaming the Template](#renaming-the-template)
+11. [Persistence](#persistence)
+12. [Packaging & Deployment](#packaging--deployment)
+13. [Exit Codes](#exit-codes)
+14. [Renaming the Template](#renaming-the-template)
 
 ---
 
 ## Prerequisites
 
-The following must be installed on your development system before you can build an app with this template:
-
 | Dependency | Minimum Version | Notes |
 |---|---|---|
-| C++ Compiler | C++17 | GCC 7+, Clang 5+, or MSVC 2017+(untested) |
-| CMake | 3.7 | Build system |
-| `libmatrixapplication` | 0.4 | From the `matrixserver` project (see below) |
-| Boost | 1.58.0 | Components: `thread`, `log` |
-| Protobuf | Any | `libprotobuf-dev` + `protobuf-compiler` |
-| Eigen3 | Any | Header-only linear algebra library (`libeigen3-dev`) |
-| Imlib2 | Any | Image loading (`libimlib2-dev`) |
-| pkg-config | Any | Used by CMake to locate Eigen3 and Imlib2 |
+| C++ Compiler | **C++20** | GCC 10+ or Clang 10+ (the API uses `std::string_view`, `std::span`) |
+| CMake | 3.20 | Build system |
+| `libcube` | 2.0 | The Cube 2.0 application library (provides `cube.pc` + headers) |
+| SDL2 | Any | Pulled in transitively by `libcube` (desktop backend) |
+| pkg-config | Any | Used by CMake to locate `libcube` |
 
-**On Ubuntu / Raspbian / Debian**, install all dependencies in one command:
+**On Ubuntu / Raspberry Pi OS / Debian:**
 
 ```bash
-sudo apt install \
-  cmake g++ \
-  libboost-all-dev \
-  libprotobuf-dev protobuf-compiler \
-  libeigen3-dev \
-  libimlib2-dev \
-  pkg-config
+sudo apt install cmake g++ pkg-config
+# plus libcube installed from the libcube project (see below)
 ```
+
+Add `libeigen3-dev`, `libimlib2-dev`, etc. only if *your* app needs them — the
+template itself depends on nothing beyond `libcube`.
 
 ---
 
-## Setting up matrixserver
+## Setting up libcube
 
-`libmatrixapplication` is part of the [matrixserver](https://github.com/bjoernh/matrixserver) project. You must have this library installed on your system (or available via `CMAKE_PREFIX_PATH`) before building any application with this template.
+`libcube` provides the `cube::CubeApp` API and the `cube.pc` pkg-config file that
+CMake uses to find it. Install it one of two ways.
 
-You have two options:
-
-### Option A — Install a pre-built `.deb` package (recommended)
-
-Pre-compiled Debian packages for `amd64` (desktop/simulator) and `arm64` (Raspberry Pi) are available on the [matrixserver Releases page](https://github.com/bjoernh/matrixserver/releases).
+### Option A — Install the Debian package (recommended)
 
 ```bash
-# Download the .deb package for your platform from the releases page, then:
-sudo dpkg -i matrixserver-*.deb
+sudo dpkg -i libcube2_*.deb libcube-dev_*.deb
+sudo apt-get install -f      # pull in the SDL2/systemd runtime deps
 ```
 
-This installs `libmatrixapplication` and its headers system-wide — CMake will find it automatically.
+`libcube2` is the shared runtime; `libcube-dev` adds the headers, the `.so`
+symlink, and `cube.pc`. CMake then finds it automatically.
 
 ### Option B — Build and install from source
 
 ```bash
-# Clone the matrixserver repository (with submodules)
-git clone --recursive https://github.com/bjoernh/matrixserver.git
-cd matrixserver
-
-# Build and install to a local prefix
-mkdir -p build && cd build
-cmake -DCMAKE_INSTALL_PREFIX=$HOME/.local ..
-make -j$(nproc)
-make install
+git clone <libcube-repo> libcube && cd libcube
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+sudo cmake --install build            # installs to /usr/local
 ```
 
-When building your app you will then need to tell CMake where to find it:
+If you install to a custom prefix, point pkg-config at it when building your app:
 
 ```bash
-cmake -DCMAKE_PREFIX_PATH=$HOME/.local ..
+export PKG_CONFIG_PATH=<prefix>/lib/pkgconfig
 ```
 
-### Running the Simulator
+### The dev simulator
 
-The matrixserver project ships a ready-to-use **Docker-based simulator** so you can test your application without physical LED hardware. Pull and start it with:
-
-```bash
-docker run -it --rm \
-  -p 2017:2017 \
-  -p 1337:1337 \
-  -p 5173:5173 \
-  ghcr.io/bjoernh/matrixserver-simulator:latest
-```
-
-Then open your browser at `https://localhost:5173` (accept the self-signed certificate warning) and connect the CubeWebapp to `wss://localhost:5173/matrix-ws`. Once your application is running, you will see it rendered in the 3D simulator.
-
-*See the [matrixserver README](https://github.com/bjoernh/matrixserver#quick-start-all-in-one-simulator-container) for full Docker Compose instructions and port details.*
+No hardware or daemon is needed for development: the default **SDL backend**
+opens a window showing the six faces as a 384×64 strip. Just run your binary
+(see [Running](#running-your-application)). The SDL backend seeds parameter
+defaults from `schema.toml`.
 
 ---
 
 ## Getting the Template
 
 ```bash
-git clone https://github.com/<your-username>/LEDCube-App-Template.git
-cd LEDCube-App-Template
+git clone <this-repo> my-cube-app
+cd my-cube-app
 ```
 
 ---
@@ -120,36 +107,46 @@ cd LEDCube-App-Template
 ## Build Instructions
 
 ```bash
-# 1. Create a build directory
-mkdir build && cd build
-
-# 2. Configure with CMake
-cmake ..
-
-# If libmatrixapplication is installed to a custom prefix, add:
-#   cmake -DCMAKE_PREFIX_PATH=/path/to/install ..
-
-# 3. Compile
-cmake --build .
+# libcube must be discoverable via pkg-config (PKG_CONFIG_PATH if in a custom prefix)
+cmake -B build
+cmake --build build -j$(nproc)
 ```
 
-The resulting binary is `build/AppTemplate`.
+The resulting binary is `build/apptemplate`. The build enforces
+`-Wall -Wextra -Wpedantic` — zero warnings is the standard.
 
 ---
 
 ## Running Your Application
 
-Make sure `matrixserver` (or the Docker simulator) is already running, then start your app:
-
 ```bash
-./AppTemplate
+# Desktop dev (default SDL backend). Run from the source dir so schema.toml is found:
+./build/apptemplate
+
+# Headless smoke test (used in CI):
+SDL_VIDEODRIVER=dummy ./build/apptemplate
 ```
 
-By default the app connects to `tcp://127.0.0.1:2017`. To connect to a different server address pass it as the first argument:
+`libcube` picks its backend at runtime from environment variables — no recompile:
+
+| `$CUBE_BACKEND` | `$CUBE_HOST` | `$CUBE_FRAME_HOST` | Backend | Use |
+|---|---|---|---|---|
+| unset / `sdl` | — | — | **SDL window** | Desktop dev |
+| `local` | `/run/cube/ctl` (default) | — | **Local** (SCM_RIGHTS) | On the cube, under systemd |
+| `remote` | forwarded admin socket | `ip:port` | **Remote** (UDP frames) | Dev box rendering to a real cube |
+
+**On the cube (production)** you don't launch the binary directly — install it and
+drive it through the daemon:
 
 ```bash
-./AppTemplate "tcp://192.168.1.100:2017"
+cubectl ls
+cubectl launch apptemplate
+cubectl set apptemplate <key> <value>   # if your app declares params
+cubectl stop apptemplate
 ```
+
+`cubed` starts it as `cube-app@apptemplate.service` under the sandboxed
+`cube-app` user.
 
 ---
 
@@ -157,440 +154,379 @@ By default the app connects to `tcp://127.0.0.1:2017`. To connect to a different
 
 ```
 LEDCube-App-Template/
-├── CMakeLists.txt        ← Build configuration
+├── CMakeLists.txt        ← Build (find libcube via pkg-config; install rules)
+├── manifest.toml         ← App metadata cubed lists without launching
+├── schema.toml           ← Declared runtime parameters (none by default)
+├── debian/               ← Debian packaging (cube-app-apptemplate)
+├── scripts/build-deb.sh  ← Containerised .deb build + deploy to the cube
 └── src/
-    ├── main.cpp          ← Entry point, parses server URI, starts the app
+    ├── main.cpp          ← Entry point: `return cube::run(app);`
     ├── AppTemplate.h     ← Application class declaration
-    └── AppTemplate.cpp   ← Application logic — implement your loop() here
+    └── AppTemplate.cpp   ← Application logic — implement loop() here
 ```
 
 ### `src/main.cpp`
 
-The entry point is minimal by design. It reads an optional server URI from the command line, instantiates your application class, and calls `start()`. The main thread then sleeps — all frame logic runs in the background thread managed by the framework.
-
-### `src/AppTemplate.h` / `src/AppTemplate.cpp`
-
-Your application class inherits from `CubeApplication` and only needs to override one method:
+Minimal by design — construct your app and hand it to `cube::run`, which blocks
+until shutdown and returns the process exit code:
 
 ```cpp
-bool loop();
+#include "AppTemplate.h"
+#include <cube/cube.h>
+
+int main() {
+    AppTemplate app;
+    return cube::run(app);
+}
 ```
 
-`loop()` is called repeatedly at the configured frame rate. Return `true` to continue, `false` to stop.
+### `src/AppTemplate.{h,cpp}`
+
+Your class inherits from `cube::CubeApp` and must override `loop()`:
+
+```cpp
+bool loop() override;   // one frame; return true to continue, false to shut down
+```
+
+There is **no `render()` call** — returning from `loop()` *is* the present.
 
 ---
 
 ## Writing Your Application
 
-### CubeApplication API Reference
+### CubeApp API Reference
 
-Your class inherits from `CubeApplication`, which itself extends `MatrixApplication`. The cube has 6 faces, each 64×64 pixels.
+Include the umbrella header `<cube/cube.h>` (it pulls in `CubeApp`, `Color`,
+`Geometry`, `Screen`, `Font`, `Params`, `Joystick`, `Imu`, `Audio`, `Midi`,
+`GameStartMenu`, and `run`). Everything below lives in namespace `cube`.
 
 #### Constructor
 
 ```cpp
-CubeApplication(int fps, std::string serverUri, std::string appName);
+cube::CubeApp(std::string appName, int fps = 40);
 ```
 
 | Parameter | Default | Description |
 |---|---|---|
-| `fps` | `40` | Target frame rate (1–200 fps) |
-| `serverUri` | `"tcp://127.0.0.1:2017"` | Address of the matrixserver |
-| `appName` | `"CubeApp"` | Name shown in the CubeWebapp UI |
+| `appName` | — | Load-bearing: must match `manifest.toml`/`schema.toml`, the install dir, and `cube-app@<name>.service`. Keep it lowercase. |
+| `fps` | `40` | Target frame rate; also `setFps(int)` / `getFps()`. |
 
-#### Screen Identifiers
+There is **no hostname argument** (decided at runtime, §Running) and **no
+`setBrightness`** (brightness is a global system setting owned by `cubed`).
 
-The six faces of the cube are referenced by the `ScreenNumber` enum:
+#### Lifecycle hooks (virtual)
 
-| Value | Face |
+| Hook | When |
 |---|---|
-| `front` | Front face |
-| `right` | Right face |
-| `back` | Back face |
-| `left` | Left face |
-| `top` | Top face |
-| `bottom` | Bottom face |
-| `anyScreen` | Wildcard (used by some helper queries) |
+| `void onStart()` | once, before the first `loop()` |
+| `bool loop()` | once per frame; **must** override |
+| `void onPause()` / `void onResume()` | focus changes (composition/transitions) |
+| `void onStop()` | clean shutdown |
 
-#### Frame Lifecycle Methods
+#### Screen identifiers
+
+```cpp
+enum class ScreenNumber : std::uint8_t {
+    front, right, back, left, top, bottom, anyScreen
+};
+```
+
+#### Buffer operations
 
 | Method | Description |
 |---|---|
-| `clear()` | Fill all pixels with black |
-| `render()` | Flush the current frame to the matrixserver |
-| `fillAll(Color col)` | Fill all faces with a single colour |
-| `fade(float factor)` | Multiply all pixel values by `factor` (0.0–1.0) for a fade/trail effect |
+| `clear()` | Fill all six faces with black |
+| `fillAll(Color c)` | Fill all faces with one colour |
+| `fade(float factor)` | Multiply all pixels by `factor` (0–1) for a trail effect |
 
-Always call `clear()` (or `fade()`) at the start of each frame and `render()` at the end.
+Call `clear()` (or `fade()`) at the top of each frame. Do **not** call `render()`.
 
-#### 3D Drawing Methods
-
-Coordinates range from **0 to 63** on each axis (the cube face is 64×64).
+#### 3D drawing (coordinates 0–63 per axis)
 
 ```cpp
-// Set a single voxel
-void setPixel3D(int x, int y, int z, Color col, float intensity = 1.0f, bool add = false);
-void setPixel3D(Vector3i pos, Color col, float intensity = 1.0f, bool add = false);
-
-// Set a voxel with sub-pixel (smooth / anti-aliased) positioning
-void setPixelSmooth3D(float x, float y, float z, Color color);
-
-// Read back a voxel colour
-Color getPixel3D(int x, int y, int z);
-
-// 3D line between two voxels
-void drawLine3D(int x1, int y1, int z1, int x2, int y2, int z2, Color col);
-void drawLine3D(Vector3i start, Vector3i end, Color col);
+void setPixel3D(int x, int y, int z, Color c, float intensity = 1.0F, bool add = false);
+void setPixel3D(Vec3i p, Color c, float intensity = 1.0F, bool add = false);
+void setPixelSmooth3D(Vec3f p, Color c);                 // anti-aliased
+Color getPixel3D(Vec3i p) const;
+bool  isActivePixel3D(Vec3i p) const;
+void  drawLine3D(Vec3i start, Vec3i end, Color c);
 ```
 
-#### 2D Drawing Methods (per face)
-
-All 2D methods take a `ScreenNumber` to identify which face to draw on.
+#### 2D drawing (per face)
 
 ```cpp
-// Line between two points on a face
-void drawLine2D(ScreenNumber screenNr, int x0, int y0, int x1, int y1, Color col);
-
-// Circle outline
-void drawCircle2D(ScreenNumber screenNr, int x0, int y0, int radius, Color col);
-
-// Rectangle (outline or filled)
-void drawRect2D(ScreenNumber screenNr, int x0, int y0, int x1, int y1, Color col,
+void drawLine2D(ScreenNumber face, Vec2i a, Vec2i b, Color c);
+void drawCircle2D(ScreenNumber face, int x0, int y0, int r, Color c);
+void drawRect2D(ScreenNumber face, int x0, int y0, int x1, int y1, Color c,
                 bool filled = false, Color fillColor = Color::black());
-
-// Rectangle defined by centre + dimensions
-void drawRectCentered2D(ScreenNumber screenNr, int x0, int y0, int w, int h, Color col,
-                        bool filled = false, Color fillColor = Color::black());
-
-// Text rendering (6px bitmap font)
-void drawText(ScreenNumber screenNr, Vector2i topLeftPoint, Color col, std::string text);
-
-// 1-bit bitmap sprite
-void drawBitmap1bpp(ScreenNumber screenNr, Vector2i topLeftPoint, Color col, Bitmap1bpp bitmap);
-
-// Image (loaded via the Image class)
-void drawImage(ScreenNumber screenNr, Vector2i topLeftPoint, Image& image, Vector2i imageStartPoint);
+void drawRectCentered2D(ScreenNumber face, int x0, int y0, int w, int h, Color c, …);
+void drawText(ScreenNumber face, Vec2i topLeft, Color c, std::string_view text);
+void drawBitmap1bpp(ScreenNumber face, Vec2i topLeft, Color c, const Bitmap1bpp& bm);
 ```
 
-#### Surface / Geometry Helpers
+For direct pixel access to a face buffer use `screen(face)` — a `cube::Screen`
+(64×64 RGB888) with `setPixel` / `getPixel` / `clear` / `fill` / `fade` / `row(y)`.
+Out-of-range writes are dropped and reads return black.
+
+#### Text and fonts (`cube::Font`)
+
+`Font::centered` and `Font::right` are layout sentinels you pass in `topLeft`:
 
 ```cpp
-// Check where a 3D point falls on the cube surface
-bool isOnSurface(Vector3i point);
-ScreenNumber getScreenNumber(Vector3i point);
-bool isOnEdge(Vector3i point);
-EdgeNumber getEdgeNumber(Vector3i point);
-bool isOnCorner(Vector3i point);
-CornerNumber getCornerNumber(Vector3i point);
-
-// Get a 3D world position from a 2D screen coordinate
-Vector3i getPointOnScreen(ScreenNumber screenNr, Vector2i point);
-
-// Get a random 3D point on a specific face
-Vector3i getRandomPointOnScreen(ScreenNumber screenNr);
+drawText(face, {cube::Font::centered, cube::Font::centered}, c, "hi");   // centred
+drawText(ScreenNumber::top, {cube::Font::right, 58}, c, std::to_string(score));
 ```
 
-#### MatrixApplication Methods (inherited)
+`Font` also offers `fontWidth()`, `fontHeight()`, `getStringWidth(sv)`, and
+`getBitmapFromChar(c)`. `Bitmap1bpp` is a `std::vector<Vec2i>` of on-pixels.
+
+#### Colour (`cube::Color`, RGB888)
 
 ```cpp
-void start();           // Start the application (called once in main())
-void stop();            // Stop the application loop
-bool pause();           // Pause rendering
-bool resume();          // Resume after pause
-
-void setFps(int fps);   // Change the frame rate at runtime
-int  getFps();
-
-void setBrightness(int b); // 0–100
-int  getBrightness();
-
-AppState getAppState(); // starting | running | paused | ended | killed | failure
-float    getLoad();     // CPU load factor (0.0 = idle, 1.0 = 100%)
+Color c{255, 128, 0};                 // r, g, b
+Color h = Color::fromHSV(hue, 1, 1);  // h in [0,360), s/v in [0,1]
+Color::black(); white(); red(); green(); blue();
+Color::random(); randomRed(); randomGreen(); randomBlue();
+// saturating arithmetic: c + c, c - c, c * 0.5F
 ```
 
-#### Useful Constants
+#### Geometry helpers (static)
 
-| Constant | Value | Description |
-|---|---|---|
-| `CUBESIZE` | `64` | Pixels per face edge |
-| `CUBEMAXINDEX` | `63` | Maximum valid coordinate index |
-| `CUBECENTER` | `32` | Centre coordinate |
-| `DEFAULTFPS` | `40` | Default frame rate |
-| `DEFAULTSERVERURI` | `"tcp://127.0.0.1:2017"` | Default server address |
+```cpp
+bool isOnSurface(Vec3i);  ScreenNumber getScreenNumber(Vec3i);
+bool isOnEdge(Vec3i);     EdgeNumber   getEdgeNumber(Vec3i);
+bool isOnCorner(Vec3i);   CornerNumber getCornerNumber(Vec3i);
+Vec3i getRandomPointOnScreen(ScreenNumber);
+Vec3i getPointOnScreen(ScreenNumber, Vec2i);   // (and Vec2f -> Vec3f)
+```
+
+#### Vector types and constants
+
+`cube::Vec2i/Vec2f/Vec3i/Vec3f` are simple aggregates with `+ - *`, `+= -=`,
+`==`, and `operator[]`. There is **no Eigen-style `.cast<>()`** — convert
+explicitly (`Vec3f{float(v.x), float(v.y), float(v.z)}`).
+
+| Constant | Value |
+|---|---|
+| `cube::CUBE_SIZE` | `64` |
+| `cube::CUBE_MAX_INDEX` | `63` |
+| `cube::CUBE_CENTER` | `32` |
+| `cube::VIRTUAL_CUBE_MAX_INDEX` | `65` |
 
 ---
 
-### Dynamic Parameters (AnimationParams)
+### Dynamic Parameters (schema.toml)
 
-The framework provides a built-in parameter system (`params`, a `matrixserver::AnimationParams` member) that lets you expose tunable values to the **CubeWebapp UI** without recompiling. Parameters are registered in your constructor and read inside `loop()`.
+Cube 2.0 parameters are **declarative**: declare them in `schema.toml` (so `cubed`
+can validate and list them offline) and read a thread-safe atomic snapshot via
+`params()` inside `loop()`. There is **no registration code in C++**.
 
-#### Registering Parameters
+#### Declare in `schema.toml`
 
-Call these in your constructor:
+```toml
+schema_version = 1
 
-```cpp
-// Float slider
-params.registerFloat("speed", "Speed", /*min*/ 0.1f, /*max*/ 5.0f, /*default*/ 1.0f, /*step*/ 0.1f, "group");
+[params.speed]
+key = "speed"
+type = "float"        # bool | int | float | string | enum | color | vec2 | vec3
+default = 1.0
+min = 0.1
+max = 5.0
+step = 0.1
+group = "Animation"   # UI grouping (optional)
 
-// Integer slider
-params.registerInt("count", "Particle Count", /*min*/ 1, /*max*/ 200, /*default*/ 50, "group");
+[params.mode]
+key = "mode"
+type = "enum"
+default = "solid"
+enum.values = ["solid", "fade", "strobe"]
+group = "Animation"
 
-// Boolean toggle
-params.registerBool("rainbow", "Rainbow Mode", /*default*/ true, "group");
-
-// Dropdown / enum
-params.registerEnum("mode", "Mode", {"Solid", "Fade", "Strobe"}, /*default*/ "Solid", "group");
+[params.rainbow]
+key = "rainbow"
+type = "bool"
+default = true
+group = "Animation"
 ```
 
-#### Reading Parameters in `loop()`
+Optional fields: `step`, `unit`, `required`, `readonly`, `shareable` (captured in
+presets), and UI metadata `label` / `description`.
+
+#### Read in `loop()`
 
 ```cpp
-bool loop() override {
-    float speed  = params.getFloat("speed");
-    int   count  = params.getInt("count");
-    bool  rainbow = params.getBool("rainbow");
-    std::string mode = params.getString("mode");
-    // ... use them ...
-    render();
+bool AppTemplate::loop() override {
+    float       speed   = params().getFloat("speed");
+    int         count   = params().getInt("count");
+    bool        rainbow = params().getBool("rainbow");
+    std::string mode    = params().getString("mode");
+    // values are constant for the whole frame; reads never lock or tear
     return true;
 }
 ```
 
-The CubeWebapp will automatically generate the appropriate sliders, toggles, and dropdowns based on the registered schema. Users can also save and load parameter sets as JSON **Presets** in the UI.
+Reading a key not in the schema (or with the wrong type) throws
+`cube::UnknownParamError` — that's a programming error; fix the key name. Users
+tune parameters live with `cubectl set <app> <key> <value>`, MIDI, or presets.
 
 ---
 
 ## Joystick Input
 
-The framework ships a `Joystick` class (and a convenience `JoystickManager`) that reads standard Linux joystick devices (`/dev/input/js*`). It runs an internal background thread, so your `loop()` just reads the latest state.
-
-### CMakeLists.txt — no extra changes needed
-
-`Joystick` is part of `libmatrixapplication` and is already linked via `matrixapplication::matrixapplication`.
-
-### Header
+`cube::Joystick` consumes control-plane input events (not raw evdev). It is a
+lightweight handle: construct it as a member; the runtime binds it once
+`cube::run` starts, and accessors return safe defaults before then.
 
 ```cpp
-#include <Joystick.h>
-```
+#include <cube/cube.h>
 
-### Joystick API
-
-| Method | Returns | Description |
-|---|---|---|
-| `Joystick(int n)` | — | Open `/dev/input/js<n>` (0 = first joystick) |
-| `Joystick(std::string path)` | — | Open a specific device path |
-| `isFound()` | `bool` | `true` if the device was successfully opened |
-| `getAxis(unsigned int n)` | `float` | Current axis value in **[−1.0, +1.0]** |
-| `getAxisPress(unsigned int n)` | `float` | Axis value since last `clearAllButtonPresses()` |
-| `getButton(unsigned int n)` | `bool` | Current button state (held) |
-| `getButtonPress(unsigned int n)` | `bool` | `true` once per physical press; cleared after `clearAllButtonPresses()` |
-| `clearAllButtonPresses()` | `void` | Reset all "press" flags — call this once per frame |
-
-`JoystickManager` wraps multiple `Joystick` instances and exposes the same query API across all of them:
-
-```cpp
-JoystickManager jm(4); // open js0..js3
-jm.getButtonPress(0);  // true if any joystick has button 0 pressed
-jm.clearAllButtonPresses();
-```
-
-### Example — reading a joystick in your app
-
-**`MyApp.h`**
-```cpp
-#include <CubeApplication.h>
-#include <Joystick.h>
-
-class MyApp : public CubeApplication {
+class MyApp : public cube::CubeApp {
 public:
-    MyApp(std::string serverUri);
-    bool loop() override;
+    MyApp() : cube::CubeApp("myapp", 40) {}
+    bool loop() override {
+        if (joystick_.isConnected()) {
+            if (joystick_.justPressed(cube::Btn::A)) { /* … */ }
+            float steer = joystick_.axis(cube::Axis::LeftX);  // deadzone applied
+        }
+        return true;
+    }
 private:
-    Joystick joystick;  // /dev/input/js0
+    cube::Joystick joystick_;
 };
 ```
 
-**`MyApp.cpp`**
-```cpp
-MyApp::MyApp(std::string serverUri)
-    : CubeApplication(40, serverUri, "MyApp"), joystick(0) {}
+- Buttons: `cube::Btn` — `A/B/X/Y`, `ShoulderLeft/Right`, `TriggerLeft/Right`,
+  `StickLeft/Right`, `DPadUp/Down/Left/Right`.
+- Axes: `cube::Axis` — `LeftX/LeftY/RightX/RightY`, `TriggerLeftAnalog/RightAnalog`.
+- Edge detection is built in: `justPressed` / `justReleased` / `isHeld`,
+  plus `axis(a, deadZone=0.08F)` and `axisAtMax(a)`.
 
-bool MyApp::loop() {
-    if (joystick.isFound()) {
-        float axis0 = joystick.getAxis(0);    // left stick X  (−1 to +1)
-        float axis1 = joystick.getAxis(1);    // left stick Y
-
-        if (joystick.getButtonPress(0)) {
-            // react to button A press
-        }
-        joystick.clearAllButtonPresses();    // always clear at end of frame
-    }
-
-    // ... draw ...
-    render();
-    return true;
-}
-```
-
-> **Hardware note:** Joystick devices (`/dev/input/js*`) are only available on Linux (Raspberry Pi or desktop). The `isFound()` guard ensures the app continues running gracefully when no controller is connected — you can add an AI/demo mode as a fallback (see the Snake example application).
+> **Reserved keys.** Back / Home / Power are consumed by `cubed` and never reach
+> your app — a global quit is the system's job. For a player-count start menu use
+> `cube::GameStartMenu` ticked from `loop()` (see the Snake/Breakout3D examples).
 
 ---
 
-## IMU Input (MPU-6050)
+## IMU Input
 
-The framework provides a `Mpu6050` helper class for reading data from a **GY-521 / MPU-6050** inertial measurement unit connected via I²C on the Raspberry Pi.
-
-> **Simulator tip:** IMU input also works without any hardware sensor. Open the CubeWebapp (`https://<your-machine-ip>:5173`) on a **smartphone** — the webapp reads the phone's built-in accelerometer/gyroscope via the browser's DeviceMotion API and forwards the orientation data to the matrixserver, which then becomes available through the same `MatrixApplication` IMU statics used by `Mpu6050`. This lets you test tilt-reactive apps in the simulator just by moving your phone.
-
-### CMakeLists.txt
-
-`Mpu6050` is part of `libmatrixapplication`. No extra link flags are required.
-
-### Header
+`cube::Imu` reads the Linux IIO accelerometer (`/dev/iio:device*`) directly — no
+server round-trip and no config-file orientation step (the mounting-angle
+correction is built in). On a desktop / macOS with no sensor it reports
+`isAvailable() == false` and returns zero vectors.
 
 ```cpp
-#include <Mpu6050.h>
-```
-
-### Mpu6050 API
-
-| Method | Returns | Description |
-|---|---|---|
-| `init()` | `void` | Open the I²C device and start the background refresh thread |
-| `getAcceleration()` | `Eigen::Vector3f` | Raw acceleration vector in g-units (x, y, z) |
-| `getCubeAccIntersect()` | `Eigen::Vector3i` | Maps the acceleration direction to a surface voxel on the cube (ready to pass to `setPixel3D`) |
-
-The sensor is read in a background thread — your `loop()` always gets the latest value without blocking.
-
-### Example — gravity-reactive pixel
-
-**`MyApp.h`**
-```cpp
-#include <CubeApplication.h>
-#include <Mpu6050.h>
-
-class MyApp : public CubeApplication {
-public:
-    MyApp(std::string serverUri);
-    bool loop() override;
-private:
-    Mpu6050 imu;
+class MyApp : public cube::CubeApp {
+    bool loop() override {
+        fade(0.85F);
+        setPixel3D(imu_.cubeAccIntersect(), cube::Color::green());  // "down" pixel
+        return true;
+    }
+    cube::Imu imu_;
 };
 ```
 
-**`MyApp.cpp`**
-```cpp
-MyApp::MyApp(std::string serverUri)
-    : CubeApplication(30, serverUri, "MyApp") {
-    imu.init();  // start I2C reads
-}
-
-bool MyApp::loop() {
-    fade(0.85f);  // leave a short trail
-
-    // getCubeAccIntersect() maps the gravity vector to the nearest
-    // surface pixel — the pixel follows the "down" side of the cube.
-    setPixel3D(imu.getCubeAccIntersect(), Color::green());
-
-    render();
-    return true;
-}
-```
-
-> **Hardware note:** The MPU-6050 is accessed via `/dev/i2c-*`. Make sure I²C is enabled (`raspi-config` → Interfaces → I2C) and the user running the app belongs to the `i2c` group.
+API: `isAvailable()`, `acceleration()` (`Vec3f`, g-units, orientation-corrected),
+`gyroscope()` (`Vec3f`), `cubeAccIntersect()` (`Vec3i`, where "down" hits the
+cube). **Take a fresh read each frame inside `loop()`** — don't cache it.
 
 ---
 
 ## Audio Input
 
-Audio data is delivered to your app through two independent sources — both feed the exact same static API, so your application code works unchanged regardless of which source is active:
-
-| Source | How it works |
-|---|---|
-| **Browser microphone** | The CubeWebapp captures audio from the device's microphone (after the user grants permission) and forwards the processed volume and frequency data to the matrixserver over WebSocket. Works in the simulator on any device — desktop, laptop, or smartphone. |
-| **Physical microphone (hardware)** | On the Raspberry Pi, the matrixserver reads audio directly from the system's default **ALSA** input device (e.g. a USB microphone or I²S mic hat). No browser is required — the server captures audio locally and distributes it to all connected apps. |
-
-This makes it straightforward to build **audio-reactive animations** that respond in real time to music, speech, or ambient sound — both during development in the simulator and on the final LED Cube hardware.
-
-The data arrives asynchronously and is stored in two **static** members of `MatrixApplication`, protected by a mutex. No extra library or constructor changes are needed; the data is always available as long as the server is running.
-
-### Available data
-
-| Static member | Type | Description |
-|---|---|---|
-| `MatrixApplication::latestAudioVolume` | `float` | Overall volume/RMS (roughly 0.0 – 1.0) |
-| `MatrixApplication::latestAudioFrequencies` | `std::vector<float>` | Per-band normalised frequency amplitudes (FFT buckets, 0.0 – 1.0) |
-| `MatrixApplication::audioDataMutex` | `std::mutex` | Lock this before reading either field |
-
-### Example — audio-reactive spawn rate
+From `<cube/Audio.h>`. Like the other sensors, these are decoupled from the frame
+path; on the Pi ALSA backs SDL, on macOS it's CoreAudio.
 
 ```cpp
-#include <MatrixApplication.h>  // for the static statics
-#include <mutex>
-
-bool MyApp::loop() {
-    // Safely snapshot the latest audio data
-    float volume = 0.0f;
-    std::vector<float> freqs;
-    {
-        std::lock_guard<std::mutex> lock(MatrixApplication::audioDataMutex);
-        volume = MatrixApplication::latestAudioVolume;
-        freqs  = MatrixApplication::latestAudioFrequencies;
+cube::Microphone mic_;                 // member
+bool loop() override {
+    if (mic_.isAvailable()) {
+        std::uint8_t vol = mic_.volume();              // RMS, 0–255
+        std::vector<std::uint8_t> bands = mic_.frequencies();  // Goertzel bands
     }
-
-    // Use volume to drive brightness
-    float brightness = 0.2f + volume * 0.8f;
-
-    // Use low-frequency band (bass) if available
-    float bass = (!freqs.empty()) ? freqs[0] : 0.0f;
-
-    // Example: expand a sphere radius with bass
-    int radius = 10 + (int)(bass * 20.0f);
-
-    drawCircle2D(front, 32, 32, radius, Color::blue());
-    render();
     return true;
 }
 ```
 
-### Registering tunable audio parameters
+`cube::Microphone(sampleRate = 44100, bands = 8)` with `setBandCount(int)`.
+`cube::Speaker` plays audio: `play(std::span<const int16_t> pcm, int rate)`,
+`playFile(wav)`, `stop()`. (For MIDI, `cube::Midi` exists, but the idiomatic path
+is to expose tunables as parameters and let `cube-midi-bridge` translate MIDI
+into `cubectl set` / preset loads.)
 
-It is a good practice to expose audio sensitivity thresholds through `AnimationParams` so they can be tweaked from the CubeWebapp without recompiling:
+---
 
-```cpp
-// In constructor:
-params.registerFloat("audioThreshold", "Audio Vol Threshold", 0.0f, 1.0f, 0.1f, 0.01f, "Audio");
-params.registerFloat("audioSpeedMult", "Speed Multiplier",    0.0f, 5.0f, 2.0f, 0.1f,  "Audio");
-params.registerBool ("audioColorShift", "Color Shift on Beat", true, "Audio");
+## Persistence
 
-// In loop():
-float threshold  = params.getFloat("audioThreshold");
-float speedMult  = params.getFloat("audioSpeedMult");
-bool  colorShift = params.getBool ("audioColorShift");
+Apps run as the `cube-app` user under tight systemd sandboxing (`ProtectHome` —
+no home directory, `/etc/cube` is read-only). Write persistent state under the
+state directory systemd provisions:
+
+```
+/var/lib/cube/apps/<name>/    # read-write, persisted (StateDirectory)
+/run/cube/apps/<name>/        # scratch tmpfs, not promised to persist
 ```
 
-> **Simulator (browser) note:** Audio capture in the CubeWebapp requires the browser to grant microphone permission. Open `https://localhost:5173`, click the microphone icon in the toolbar, and allow access. On physical hardware, the matrixserver reads audio from the system's default ALSA input device.
+Create parent directories defensively
+(`std::filesystem::create_directories(...)`). Do not use `/home/...` or
+working-directory-relative paths.
+
+---
+
+## Packaging & Deployment
+
+`debian/` produces a single binary package **`cube-app-apptemplate`** (binary in
+`/usr/libexec/cube/apps/`, config in `/usr/share/cube/apps/<name>/`), built with
+debhelper's `cmake+ninja` and `Build-Depends: libcube-dev`.
+
+`scripts/build-deb.sh` builds the `.deb` in the shared Debian-trixie container
+(`../docker`) and optionally deploys it to the cube:
+
+```bash
+./scripts/build-deb.sh                  # build arm64 (the cube device)
+./scripts/build-deb.sh amd64            # fast local sanity build
+./scripts/build-deb.sh arm64 --deploy   # build + scp + dpkg -i on the cube
+./scripts/build-deb.sh --deploy --host cube@10.0.0.5
+```
+
+It requires the prebuilt `libcube2` + `libcube-dev` `.deb`s under
+`../libcube/dist/<arch>/`. After deploying, relaunch:
+`cubectl stop apptemplate; cubectl launch apptemplate`.
+
+---
+
+## Exit Codes
+
+`cube::run()` returns a process exit code that integrates with systemd:
+
+| Code | Meaning |
+|---|---|
+| `0` | Clean shutdown (`loop()` returned false, or stopped by supervisor / Back) |
+| `1` | Control connection to `cubed` lost |
+| `2` | Frame transport (UDP) unrecoverable error — remote path |
+| `3` | Uncaught exception in your `loop`/`onStart`/lifecycle code |
+| `4` | Internal `libcube` bug |
+
+You normally just `return false` from `loop()` for a clean exit and let setup
+exceptions (`cube::ConfigError`, `cube::SchemaParseError`, … from
+`<cube/Errors.h>`) propagate.
 
 ---
 
 ## Renaming the Template
 
-To rename the template for your own application, update the following places:
+To make this template your own app (e.g. `myapp`), update every place the name
+appears — it must stay consistent across all of them:
 
-1. **`CMakeLists.txt`** — change the `project()` name and the target name in `add_executable()`:
-   ```cmake
-   project(MyAwesomeApp VERSION 1.0.0)
-   # ...
-   set(MAINSRC src/MyAwesomeApp.cpp src/MyAwesomeApp.h src/main.cpp)
-   add_executable(MyAwesomeApp ${MAINSRC})
-   target_link_libraries(MyAwesomeApp ${MAINLIBS} ${Boost_LIBRARIES})
-   ```
+1. **`src/`** — rename `AppTemplate.{h,cpp}` and the class inside; update
+   `src/main.cpp`'s `#include` and type.
+2. **Constructor** — `cube::CubeApp("myapp", fps)` (lowercase, load-bearing).
+3. **`CMakeLists.txt`** — `project(MyApp …)`, the `add_executable(myapp …)`
+   target name, and both `install(... apps/myapp)` paths.
+4. **`manifest.toml`** — `name = "myapp"` (must match) and `display_name`.
+5. **`debian/`** — rename the binary package to `cube-app-myapp` in `control`,
+   the `Source:`/changelog name, and `debian/cube-app-myapp.docs`; update
+   `scripts/build-deb.sh` (package + source dir names) and the `.gitignore`
+   `debian/cube-app-myapp/` line.
+6. **Docs** — update `README.md`, `AGENTS.md`, and `CLAUDE.md`.
 
-2. **`src/`** — rename `AppTemplate.h` / `AppTemplate.cpp` and update the class name inside them.
-
-3. **`src/main.cpp`** — update the `#include` and instantiation to use your new class name.
-
-4. **`CubeApplication` constructor** — update the `appName` string (third parameter). This name appears in the CubeWebapp's parameter panel.
-
-
+Then smoke-test headless: `SDL_VIDEODRIVER=dummy ./build/myapp`.

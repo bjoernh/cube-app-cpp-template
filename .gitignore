@@ -14,3 +14,12 @@ _deps
 build/
 bin/
 lib/
+
+# Debian packaging output / ccache (scripts/build-deb.sh)
+dist/
+.ccache/
+debian/.debhelper/
+debian/files
+debian/cube-app-apptemplate/
+debian/*.debhelper.log
+debian/*.substvars

@@ -1,0 +1,11 @@
+[app]
+name = "apptemplate"        # MUST match the CubeApp constructor name and install dir
+display_name = "App Template"
+version = "2.0.0"
+category = "visualizer"     # game | visualizer | utility | …
+
+# Declare inputs/sensors your app uses so cubed can list requirements without
+# launching it. Remove what you don't need.
+# [requires]
+# inputs = ["joystick"]
+# sensors = ["imu"]
