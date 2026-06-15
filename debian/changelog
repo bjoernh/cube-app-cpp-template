@@ -1,3 +1,11 @@
+apptemplate (2.1.0) unstable; urgency=medium
+
+  * Minor version bump for the coordinated LED Cube 2.0 release
+    (gamepad-mapping: canonical buttons, device profiles, multiplayer,
+    tier-2 bindings + admin/companion surface).
+
+ -- Björn Hauffe <oss@64b.de>  Mon, 15 Jun 2026 09:11:35 +0200
+
 apptemplate (2.0.0) unstable; urgency=medium
 
   * Port the template to Cube 2.0 (libcube / cube::CubeApp, driven by cube::run)
