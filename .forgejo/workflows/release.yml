@@ -1,0 +1,137 @@
+# release.yml — generic release workflow for an out-of-tree cube app.
+#
+# Copied from the LEDCube-App-Template scaffold (the app-repo sibling of
+# cube-system's release.yml). Builds this app's arm64 .deb with the shared
+# cube-system toolchain, pushes it into the apt repo's SFTP incoming dir
+# (reprepro ingests + signs server-side), and on a tag creates a Forgejo
+# Release on THIS repo with the .deb attached.
+#
+# Trigger policy (same as core):
+#   * workflow_dispatch  — manual "build + ship to apt" (no Release object)
+#   * a pushed tag whose name CONTAINS "stable" or "beta" — Release + apt push
+#
+# Versioning: a "beta" tag stamps the .deb with a "~betaN" suffix derived from
+# the tag (dpkg sorts 1.0.0~beta1 < 1.0.0); stable tags and manual runs ship
+# the committed debian/changelog version unchanged.
+#
+# RUNNER: the self-hosted `agent-docker-runner` (pulls the cube-build image,
+# has a valid ~/.netrc for cargo git pins, reaches the apt host on 22322).
+#
+# Repo prerequisites (Settings → Actions):
+#   vars    UPLOAD_HOST, UPLOAD_USER
+#   secrets UPLOAD_SSH_KEY
+# (or the LEDCube org-level equivalents)
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - '*stable*'
+      - '*beta*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: agent-docker-runner
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v4
+
+      # The build toolchain (cross container, libcube/cubekit handling, ccache)
+      # lives in the cube-system meta-repo; apps reuse it via build.sh --src.
+      # Clone OUTSIDE the workspace: build.sh rsyncs the app dir into the build
+      # container, and a toolchain clone inside it would ride along.
+      - name: Fetch the cube-system toolchain
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/cube-system"
+          git clone --depth 1 https://git.64b.de/LEDCube/cube-system.git "$RUNNER_TEMP/cube-system"
+
+      - name: Stamp prerelease version suffix (beta tags only)
+        if: startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, 'beta')
+        run: |
+          set -euo pipefail
+          marker=$(printf '%s' '${{ github.ref_name }}' | grep -oE 'beta[0-9]*' | head -1)
+          [ -n "$marker" ] || { echo "tag '${{ github.ref_name }}' has no beta marker"; exit 1; }
+          before=$(sed -n '1p' debian/changelog)
+          sed -i "1s/(\([^)]*\))/(\1~${marker})/" debian/changelog
+          printf '%s\n  - %s\n  + %s\n' debian/changelog "$before" "$(sed -n '1p' debian/changelog)"
+
+      - name: Build the app .deb (arm64)
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cube-system/scripts/build.sh" --src "$PWD"
+
+      - name: Stage release artifacts (drop dbgsym)
+        run: |
+          set -euo pipefail
+          mkdir -p debs
+          shopt -s nullglob
+          for f in "$RUNNER_TEMP"/cube-system/dist/arm64/*.deb; do
+            case "$f" in
+              *-dbgsym_*.deb) echo "skip (debug symbols): $f" ;;
+              *)              cp -v "$f" debs/ ;;
+            esac
+          done
+          echo "--- staged ---"; ls -1 debs/
+          [ -n "$(ls -A debs/ 2>/dev/null)" ] || { echo "no .debs staged"; exit 1; }
+
+      - name: Upload to APT repository (sftp → incoming)
+        env:
+          UPLOAD_HOST: ${{ vars.UPLOAD_HOST }}
+          UPLOAD_USER: ${{ vars.UPLOAD_USER }}
+          UPLOAD_SSH_KEY: ${{ secrets.UPLOAD_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          umask 077
+          printf '%s\n' "$UPLOAD_SSH_KEY" > ~/.ssh/id_upload
+          ssh-keyscan -p 22322 -t ed25519,rsa "$UPLOAD_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          sftp -P 22322 -i ~/.ssh/id_upload -o StrictHostKeyChecking=yes -b - \
+            "$UPLOAD_USER@$UPLOAD_HOST" <<EOF
+          cd /docker/apt-repo/data/incoming
+          $(for f in debs/*.deb; do echo "put $f"; done)
+          bye
+          EOF
+
+      - name: Derive release metadata
+        if: startsWith(github.ref, 'refs/tags/')
+        id: meta
+        run: |
+          set -euo pipefail
+          case '${{ github.ref_name }}' in
+            *beta*) echo "prerelease=true"  >> "$GITHUB_OUTPUT" ;;
+            *)      echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Create Forgejo Release + attach .debs
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          api="$SERVER/api/v1/repos/$REPO/releases"
+          body=$(printf '{"tag_name":"%s","name":"%s","prerelease":%s,"draft":false}' \
+                   "$TAG" "$TAG" "$PRERELEASE")
+          resp=$(curl -fsS -X POST "$api" -H "Authorization: token $TOKEN" \
+                   -H "Content-Type: application/json" -d "$body") || resp=""
+          if [ -n "$resp" ]; then
+            rel_id=$(printf '%s' "$resp" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+          else
+            rel_id=$(curl -fsS "$api/tags/$TAG" -H "Authorization: token $TOKEN" \
+                       | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+          fi
+          [ -n "$rel_id" ] || { echo "could not resolve release id"; exit 1; }
+          for f in debs/*.deb; do
+            curl -fsS -X POST "$api/$rel_id/assets?name=$(basename "$f")" \
+              -H "Authorization: token $TOKEN" \
+              -F "attachment=@$f;type=application/vnd.debian.binary-package"
+          done
