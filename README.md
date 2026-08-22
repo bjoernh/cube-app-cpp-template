@@ -93,6 +93,22 @@ opens a window showing the six faces as a 384×64 strip. Just run your binary
 (see [Running](#running-your-application)). The SDL backend seeds parameter
 defaults from `schema.toml`.
 
+### Test your app without hardware: cube-sim
+
+For a real 3D cube view with gamepad/keyboard input and the *actual* cubed wire
+protocol, use [cube-sim](https://git.64b.de/LEDCube/cube-sim) (lite-sim mode):
+it impersonates cubed's remote surface, so your **unmodified** binary renders
+into a rotatable virtual cube at full frame rate.
+
+```bash
+cargo install --git https://git.64b.de/LEDCube/cube-sim
+cube-sim &   # viewer + fake cubed: admin /tmp/cube-sim/ctl, frames 127.0.0.1:2323
+CUBE_BACKEND=remote CUBE_HOST=/tmp/cube-sim/ctl CUBE_FRAME_HOST=127.0.0.1:2323 ./build/apptemplate
+```
+
+See the handbook's *cube simulator* chapter for input mapping, params via
+`cubectl`, and the full-sim (real cubed) mode.
+
 ---
 
 ## Getting the Template
