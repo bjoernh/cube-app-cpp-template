@@ -1,0 +1,57 @@
+# Build the app's arm64 .deb on GitHub (native arm64 runner) against libcube from
+# the LED Cube apt repository, and attach it to a GitHub Release when you push a
+# version tag (v1.2.3, v1.2.3-beta1, ...).
+#
+# This is the third-party counterpart of .forgejo/workflows/release.yml, which
+# publishes into the project's own apt repository and is not usable elsewhere.
+# Make sure debian/changelog carries the version you are tagging.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create the Release on tag pushes
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - name: Install build dependencies and libcube
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential debhelper cmake ninja-build pkg-config git \
+            ca-certificates curl gnupg
+          install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.64b.de/matrixserver.gpg | gpg --dearmor -o /etc/apt/keyrings/apt-64b.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/apt-64b.gpg] https://apt.64b.de stable main" \
+            > /etc/apt/sources.list.d/led-cube.list
+          apt-get update -qq
+          apt-get install -y -qq libcube-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Build .deb
+        run: |
+          dpkg-buildpackage -b -us -uc
+          mkdir -p out && cp ../*.deb out/
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-arm64
+          path: out/*.deb
+
+      - name: Attach to GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.deb
+          prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') }}

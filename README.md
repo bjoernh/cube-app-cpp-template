@@ -62,20 +62,25 @@ template itself depends on nothing beyond `libcube`.
 `libcube` provides the `cube::CubeApp` API and the `cube.pc` pkg-config file that
 CMake uses to find it. Install it one of two ways.
 
-### Option A — Install the Debian package (recommended)
+### Option A — Install from the apt repository (recommended, arm64)
+
+`libcube2` (runtime) and `libcube-dev` (headers, `.so` symlink, `cube.pc`) are published in the
+LED Cube apt repository. On the cube or any arm64 Debian trixie machine:
 
 ```bash
-sudo dpkg -i libcube2_*.deb libcube-dev_*.deb
-sudo apt-get install -f      # pull in the SDL2/systemd runtime deps
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.64b.de/matrixserver.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/apt-64b.gpg
+echo "deb [signed-by=/etc/apt/keyrings/apt-64b.gpg] https://apt.64b.de stable main" \
+  | sudo tee /etc/apt/sources.list.d/led-cube.list
+sudo apt update && sudo apt install libcube-dev
 ```
 
-`libcube2` is the shared runtime; `libcube-dev` adds the headers, the `.so`
-symlink, and `cube.pc`. CMake then finds it automatically.
+The packages are arm64-only. On x86-64 or macOS use Option B.
 
 ### Option B — Build and install from source
 
 ```bash
-git clone <libcube-repo> libcube && cd libcube
+git clone https://github.com/bjoernh/libcube && cd libcube
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 sudo cmake --install build            # installs to /usr/local
 ```
@@ -93,28 +98,13 @@ opens a window showing the six faces as a 384×64 strip. Just run your binary
 (see [Running](#running-your-application)). The SDL backend seeds parameter
 defaults from `schema.toml`.
 
-### Test your app without hardware: cube-sim
-
-For a real 3D cube view with gamepad/keyboard input and the *actual* cubed wire
-protocol, use [cube-sim](https://git.64b.de/LEDCube/cube-sim) (lite-sim mode):
-it impersonates cubed's remote surface, so your **unmodified** binary renders
-into a rotatable virtual cube at full frame rate.
-
-```bash
-cargo install --git https://git.64b.de/LEDCube/cube-sim
-cube-sim &   # viewer + fake cubed: admin /tmp/cube-sim/ctl, frames 127.0.0.1:2323
-CUBE_BACKEND=remote CUBE_HOST=/tmp/cube-sim/ctl CUBE_FRAME_HOST=127.0.0.1:2323 ./build/apptemplate
-```
-
-See the handbook's *cube simulator* chapter for input mapping, params via
-`cubectl`, and the full-sim (real cubed) mode.
 
 ---
 
 ## Getting the Template
 
 ```bash
-git clone <this-repo> my-cube-app
+git clone https://github.com/bjoernh/cube-app-template my-cube-app
 cd my-cube-app
 ```
 
@@ -494,19 +484,20 @@ working-directory-relative paths.
 `/usr/libexec/cube/apps/`, config in `/usr/share/cube/apps/<name>/`), built with
 debhelper's `cmake+ninja` and `Build-Depends: libcube-dev`.
 
-`scripts/build-deb.sh` builds the `.deb` in the shared Debian-trixie container
-(`../docker`) and optionally deploys it to the cube:
+`scripts/build-deb.sh` builds the `.deb` in a Debian-trixie container and optionally
+deploys it to the cube:
 
 ```bash
 ./scripts/build-deb.sh                  # build arm64 (the cube device)
-./scripts/build-deb.sh amd64            # fast local sanity build
+LIBCUBE_DEB_DIR=<dir> ./scripts/build-deb.sh amd64   # against locally built libcube debs
 ./scripts/build-deb.sh arm64 --deploy   # build + scp + dpkg -i on the cube
-./scripts/build-deb.sh --deploy --host cube@10.0.0.5
+./scripts/build-deb.sh --deploy --host cube@<cube-ip>
 ```
 
-It requires the prebuilt `libcube2` + `libcube-dev` `.deb`s under
-`../libcube/dist/<arch>/`. After deploying, relaunch:
-`cubectl stop apptemplate; cubectl launch apptemplate`.
+By default it installs `libcube2` + `libcube-dev` from the apt repository (arm64); set
+`LIBCUBE_DEB_DIR` to use your own libcube `.deb`s instead (any architecture). After the
+first deploy of a *new* app, tell the daemon to rescan
+(`sudo systemctl kill -s HUP cubed`), then launch: `cubectl launch apptemplate`.
 
 ---
 
@@ -543,6 +534,15 @@ appears — it must stay consistent across all of them:
    the `Source:`/changelog name, and `debian/cube-app-myapp.docs`; update
    `scripts/build-deb.sh` (package + source dir names) and the `.gitignore`
    `debian/cube-app-myapp/` line.
-6. **Docs** — update `README.md`, `AGENTS.md`, and `CLAUDE.md`.
+6. **Docs** — update `README.md`.
 
 Then smoke-test headless: `SDL_VIDEODRIVER=dummy ./build/myapp`.
+
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE). Note that applications you build with this template link against
+`libcube` (MIT) and run on the LED Cube 2.0 system. The canonical repository is on Forgejo
+(`git.64b.de`); the GitHub repository mirrors `main` and tags.
