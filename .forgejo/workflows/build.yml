@@ -1,0 +1,33 @@
+# Build the app's arm64 .deb on every PR, push to main and manual dispatch.
+#
+# Forgejo runs this file; the GitHub mirror runs .github/workflows/build.yml.
+# (Without a .forgejo/workflows directory Forgejo would fall back to the GitHub
+# workflow, whose hosted arm64 runner it doesn't have.)
+#
+# It runs the same scripts/build-deb.sh an app author runs locally: a Debian
+# trixie arm64 container (QEMU on an x86 runner) with libcube-dev from the
+# public LED Cube apt repository. No credentials are needed.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deb:
+    runs-on: agent-docker-runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build .deb (arm64)
+        run: scripts/build-deb.sh arm64
+
+      - name: List artifacts
+        run: ls -l dist/arm64/

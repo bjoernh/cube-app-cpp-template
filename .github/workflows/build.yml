@@ -2,8 +2,6 @@
 # the LED Cube apt repository, and attach it to a GitHub Release when you push a
 # version tag (v1.2.3, v1.2.3-beta1, ...).
 #
-# This is the third-party counterpart of .forgejo/workflows/release.yml, which
-# publishes into the project's own apt repository and is not usable elsewhere.
 # Make sure debian/changelog carries the version you are tagging.
 name: build
 

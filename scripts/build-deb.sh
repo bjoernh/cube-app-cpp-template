@@ -85,6 +85,7 @@ docker run --rm --platform "${PLATFORM}" "${mounts[@]}" \
         fi
 
         # Copy the source out of the read-only mount into a clean build tree.
+        mkdir -p /build/apptemplate
         rsync -a --exclude=build/ --exclude=dist/ --exclude=.git/ /src/ /build/apptemplate/
         cd /build/apptemplate
         DEB_BUILD_OPTIONS="parallel=$(nproc)" dpkg-buildpackage -b -us -uc
