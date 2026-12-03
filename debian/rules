@@ -5,9 +5,12 @@
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/architecture.mk
 
-# Enable compiler caching with ccache for CMake
+# Use ccache as the compiler launcher when it is installed (the cube-system
+# build image has it); plain build environments build without it.
+ifneq ($(shell command -v ccache 2>/dev/null),)
 export CMAKE_C_COMPILER_LAUNCHER = ccache
 export CMAKE_CXX_COMPILER_LAUNCHER = ccache
+endif
 
 %:
 	dh $@ --buildsystem=cmake+ninja
