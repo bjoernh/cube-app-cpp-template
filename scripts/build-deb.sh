@@ -2,23 +2,24 @@
 set -euo pipefail
 
 # Build the cube-app-apptemplate Debian package (.deb) inside a Debian-trixie
-# container, mirroring how libcube and cube-example-apps build, and optionally
-# deploy it to the cube device.
+# container and optionally deploy it to the cube device.
 #
 #   ./scripts/build-deb.sh                       # build arm64 (the cube device)
-#   ./scripts/build-deb.sh amd64                 # fast local sanity build
-#   ./scripts/build-deb.sh arm64 --deploy        # build + install on the cube
-#   ./scripts/build-deb.sh --deploy --host cube@10.0.0.5
-#   CUBE_HOST=cube@10.0.0.5 ./scripts/build-deb.sh --deploy
+#   ./scripts/build-deb.sh arm64 --deploy --host cube@<cube-ip>
+#   CUBE_HOST=cube@<cube-ip> ./scripts/build-deb.sh --deploy
+#   LIBCUBE_DEB_DIR=~/libcube/dist/amd64 ./scripts/build-deb.sh amd64   # local libcube debs
 #
-# arm64 builds run under QEMU emulation (requires binfmt/qemu-user-static on the
-# host). Artifacts land in dist/<arch>/.
+# By default libcube2 + libcube-dev are installed from the LED Cube apt
+# repository (https://apt.64b.de, arm64 only). To build against your own libcube
+# .debs instead (any arch), point LIBCUBE_DEB_DIR at a directory containing
+# libcube2_*.deb and libcube-dev_*.deb.
 #
-# Prerequisite: the matching libcube2 + libcube-dev .debs must already exist in
-# ../libcube/dist/<arch>/ (run libcube/scripts/build-deb.sh first). They are
-# installed into the build container so this package can link against libcube.
+# arm64 builds on a non-arm64 host run under QEMU emulation (needs
+# binfmt/qemu-user-static). Artifacts land in dist/<arch>/.
 
-CUBE_HOST="${CUBE_HOST:-cube@192.168.188.154}"
+CUBE_HOST="${CUBE_HOST:-}"      # e.g. cube@<cube-ip>; required with --deploy
+LIBCUBE_DEB_DIR="${LIBCUBE_DEB_DIR:-}"
+APT_URL="${APT_URL:-https://apt.64b.de}"
 ARCH_ARG=arm64
 DEPLOY=0
 
@@ -44,56 +45,49 @@ if [[ "${DEPLOY}" == 1 && "${TAG}" != arm64 ]]; then
     echo "error: --deploy targets the arm64 cube device; build arm64 (the default)" >&2
     exit 1
 fi
-
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LIBCUBE_ROOT="$(cd "${REPO_ROOT}/../libcube" && pwd)"
-DOCKER_DIR="$(cd "${REPO_ROOT}/../docker" && pwd)"
-IMAGE="cube-build:latest"
-OUT="${REPO_ROOT}/dist/${TAG}"
-mkdir -p "${OUT}"
-
-# Verify the prerequisite libcube dependency packages exist.
-LIBCUBE_DEV_DEB="$(ls -1t "${LIBCUBE_ROOT}/dist/${TAG}"/libcube-dev_*_"${TAG}".deb 2>/dev/null | head -1 || true)"
-LIBCUBE_RUNTIME_DEB="$(ls -1t "${LIBCUBE_ROOT}/dist/${TAG}"/libcube2_*_"${TAG}".deb 2>/dev/null | head -1 || true)"
-if [[ -z "${LIBCUBE_DEV_DEB}" || -z "${LIBCUBE_RUNTIME_DEB}" ]]; then
-    echo "error: prerequisite libcube packages not found in ${LIBCUBE_ROOT}/dist/${TAG}/" >&2
-    echo "Build libcube first for ${TAG}: (cd ${LIBCUBE_ROOT} && ./scripts/build-deb.sh ${TAG})" >&2
+if [[ "${DEPLOY}" == 1 && -z "${CUBE_HOST}" ]]; then
+    echo "error: --deploy needs a target: pass --host cube@<cube-ip> or set CUBE_HOST" >&2
+    exit 1
+fi
+if [[ "${TAG}" != arm64 && -z "${LIBCUBE_DEB_DIR}" ]]; then
+    echo "error: apt.64b.de ships libcube for arm64 only; for ${TAG} set LIBCUBE_DEB_DIR" >&2
+    echo "       to a directory with libcube2_*.deb and libcube-dev_*.deb (build libcube from source)." >&2
     exit 1
 fi
 
-echo "==> Building toolchain image (native host)"
-docker build -t "${IMAGE}" "${DOCKER_DIR}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="${REPO_ROOT}/dist/${TAG}"
+mkdir -p "${OUT}"
 
-# Ensure persistent ccache directory exists on the host
-mkdir -p "${REPO_ROOT}/.ccache"
+echo "==> Building .deb in a Debian trixie container (${PLATFORM})"
+mounts=(-v "${REPO_ROOT}:/src:ro" -v "${OUT}:/out")
+if [[ -n "${LIBCUBE_DEB_DIR}" ]]; then
+    mounts+=(-v "$(cd "${LIBCUBE_DEB_DIR}" && pwd):/libcube-debs:ro")
+fi
+docker run --rm --platform "${PLATFORM}" "${mounts[@]}" \
+    -e DEBIAN_FRONTEND=noninteractive -e APT_URL="${APT_URL}" \
+    -e USE_LOCAL_LIBCUBE="$([[ -n "${LIBCUBE_DEB_DIR}" ]] && echo 1 || echo 0)" \
+    debian:trixie bash -euo pipefail -c '
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends \
+            build-essential debhelper cmake ninja-build pkg-config rsync \
+            ca-certificates curl gnupg >/dev/null
 
-echo "==> Building .deb in container"
-docker run --rm \
-    -v "${REPO_ROOT}:/src:ro" \
-    -v "${REPO_ROOT}/.ccache:/ccache" \
-    -v "${LIBCUBE_ROOT}:/libcube:ro" \
-    -v "${OUT}:/out" \
-    "${IMAGE}" bash -euo pipefail -c '
-        export CCACHE_DIR=/ccache
-        export CCACHE_MAXSIZE=10G
+        if [[ "${USE_LOCAL_LIBCUBE}" == 1 ]]; then
+            apt-get install -y -qq /libcube-debs/libcube2_*.deb /libcube-debs/libcube-dev_*.deb >/dev/null
+        else
+            install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL "${APT_URL}/matrixserver.gpg" | gpg --dearmor -o /etc/apt/keyrings/apt-64b.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/apt-64b.gpg] ${APT_URL} stable main" \
+                > /etc/apt/sources.list.d/led-cube.list
+            apt-get update -qq
+            apt-get install -y -qq libcube-dev >/dev/null
+        fi
 
         # Copy the source out of the read-only mount into a clean build tree.
-        rsync -a \
-            --exclude=build/ --exclude=dist/ --exclude=.git/ \
-            --exclude=.claude/ --exclude=.antigravitycli/ \
-            --exclude=.ccache/ \
-            /src/ /build/apptemplate/
-
-        # Install the pre-built libcube packages (build artifacts, not in image).
-        dpkg -i /libcube/dist/'"${TAG}"'/libcube2_*_'"${TAG}"'.deb \
-                /libcube/dist/'"${TAG}"'/libcube-dev_*_'"${TAG}"'.deb
-
+        rsync -a --exclude=build/ --exclude=dist/ --exclude=.git/ /src/ /build/apptemplate/
         cd /build/apptemplate
-        if [[ "'"${TAG}"'" == "arm64" ]]; then
-            DEB_BUILD_OPTIONS="parallel=$(nproc)" dpkg-buildpackage -aarm64 -b -us -uc
-        else
-            DEB_BUILD_OPTIONS="parallel=$(nproc)" dpkg-buildpackage -b -us -uc
-        fi
+        DEB_BUILD_OPTIONS="parallel=$(nproc)" dpkg-buildpackage -b -us -uc
 
         # dpkg-buildpackage writes artifacts to the parent directory.
         cp /build/*.deb /out/ 2>/dev/null || true
@@ -126,5 +120,6 @@ ssh "${CUBE_HOST}" "sudo dpkg -i /tmp/${base} || sudo apt-get install -f -y; rm 
 echo "==> Installed on ${CUBE_HOST}:"
 ssh "${CUBE_HOST}" "dpkg-query -W -f='  \${Package} \${Version} \${Architecture}\n' cube-app-apptemplate 2>/dev/null"
 
-echo "==> Note: relaunch the app to pick up the new binary:"
-echo "    ssh ${CUBE_HOST} 'cubectl stop apptemplate; cubectl launch apptemplate'"
+echo "==> Note: cubed only scans for NEW apps at startup/SIGHUP — after the first install run:"
+echo "    ssh ${CUBE_HOST} 'sudo systemctl kill -s HUP cubed'"
+echo "    then relaunch: ssh ${CUBE_HOST} 'cubectl launch apptemplate'"
