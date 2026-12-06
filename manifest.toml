@@ -7,5 +7,6 @@ category = "visualizer"     # game | visualizer | utility | …
 # Declare inputs/sensors your app uses so cubed can list requirements without
 # launching it. Remove what you don't need.
 # [requires]
+# libcube = ">=2.0"       # required: the SDK this app is built on (exactly one SDK key)
 # inputs = ["joystick"]
 # sensors = ["imu"]
