@@ -339,19 +339,25 @@ default = 1.0
 min = 0.1
 max = 5.0
 step = 0.1
-group = "Animation"   # UI grouping (optional)
+
+[params.speed.ui]       # optional UI hints (group, label, description)
+group = "Animation"
 
 [params.mode]
 key = "mode"
 type = "enum"
 default = "solid"
 enum.values = ["solid", "fade", "strobe"]
+
+[params.mode.ui]
 group = "Animation"
 
 [params.rainbow]
 key = "rainbow"
 type = "bool"
 default = true
+
+[params.rainbow.ui]
 group = "Animation"
 ```
 
